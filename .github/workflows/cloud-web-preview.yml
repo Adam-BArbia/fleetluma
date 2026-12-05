@@ -4,11 +4,6 @@
 name: FleetLuma cloud Web preview
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'mobile/**'
-      - '.github/workflows/cloud-web-preview.yml'
   pull_request:
     paths:
       - '.github/workflows/cloud-web-preview.yml'
@@ -53,21 +48,21 @@ jobs:
           grep -q 'PostgreSQL' docs/uml/plantuml/30_cloud_deployment.puml
 
   deploy-web-preview:
-    name: Build Flutter Web and publish protected preview
-    # Only reviewed main may publish previews. Never deploy pull requests.
-    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' }}
+    name: Build Flutter Web and publish Vercel preview
+    # Only manual dispatches from main may publish previews. Never deploy pull requests.
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     needs: preview-contract
     runs-on: ubuntu-latest
     environment: fleetluma-preview
     timeout-minutes: 30
     env:
-      FLEETLUMA_API_ORIGIN: ${{ github.event_name == 'workflow_dispatch' && inputs.api_origin || 'https://fleetluma-api.vercel.app' }}
-      FLEETLUMA_PAIRING_UI_ENABLED: 'true' # V1 approved-pairing demo; protected API preflight below is mandatory
+      FLEETLUMA_API_ORIGIN: ${{ inputs.api_origin }}
+      FLEETLUMA_PAIRING_UI_ENABLED: ${{ inputs.enable_pairing_ui && 'true' || 'false' }}
       FLEETLUMA_SUPABASE_URL: ${{ vars.FLEETLUMA_SUPABASE_URL }}
       FLEETLUMA_SUPABASE_PUBLISHABLE_KEY: ${{ vars.FLEETLUMA_SUPABASE_PUBLISHABLE_KEY }}
       VERCEL_CLI_VERSION: ${{ vars.VERCEL_CLI_VERSION }}
-      VERCEL_ORG_ID: team_YUKwBQPQzZXgHdSI209B8ZJJ
-      VERCEL_PROJECT_ID: prj_HJbg7XUp7GRVPATZpgvbB4HeXTU7
+      VERCEL_ORG_ID: team_piDVUllOumJLvTFZQiUHMroZ
+      VERCEL_PROJECT_ID: prj_L9LxnYx8zYcdFg1kmdEZqW8PNWk8
     steps:
       - name: Fail closed before accessing source or building
         env:
@@ -103,8 +98,33 @@ jobs:
           print('PASS: preview-only release configuration is present and structurally safe')
           PY
 
+      - name: Verify API rejects unauthenticated fleet reads
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          from urllib.error import HTTPError
+          from urllib.request import Request, build_opener, HTTPRedirectHandler
+
+          class BlockRedirect(HTTPRedirectHandler):
+              def redirect_request(self, *args, **kwargs):
+                  return None
+
+          url = os.environ['FLEETLUMA_API_ORIGIN'].rstrip('/') + '/api/v1/hosts'
+          try:
+              response = build_opener(BlockRedirect()).open(
+                  Request(url, method='GET'), timeout=10)
+              code = response.status
+              response.close()
+          except HTTPError as exc:
+              code = exc.code
+          if code != 401:
+              raise SystemExit(
+                  f'Refusing preview: unauthenticated fleet GET must return 401, got {code}')
+          print('PASS: fleet reads reject unauthenticated requests')
+          PY
+
       - name: Verify pairing API is enabled before exposing onboarding UI
-        # Fail closed on every deployment while V1 pairing is enabled.
         if: ${{ env.FLEETLUMA_PAIRING_UI_ENABLED == 'true' }}
         shell: bash
         run: |
@@ -176,7 +196,7 @@ jobs:
           JSON
           mkdir -p .vercel
           cat > .vercel/project.json <<'JSON'
-          {"orgId":"team_YUKwBQPQzZXgHdSI209B8ZJJ","projectId":"prj_HJbg7XUp7GRVPATZpgvbB4HeXTU7"}
+          {"orgId":"team_piDVUllOumJLvTFZQiUHMroZ","projectId":"prj_L9LxnYx8zYcdFg1kmdEZqW8PNWk8"}
           JSON
           python3 -m json.tool .vercel/output/config.json >/dev/null
           python3 -m json.tool .vercel/project.json >/dev/null
