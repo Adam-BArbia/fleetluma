@@ -32,6 +32,53 @@ If using a **physical phone**, replace the URL with the server's reachable
 LAN IPv4 address and bind FastAPI to `0.0.0.0` on that trusted network;
 open only the required firewall port.
 
+## Run Flutter Web with a local coordinator
+
+In PowerShell, allow only the local Flutter Web origin before starting the
+local API:
+
+```powershell
+$env:FLEETLUMA_WEB_ORIGINS = 'http://127.0.0.1:5173'
+Set-Location backend
+python -m uvicorn fleetluma_backend.app:app --host 127.0.0.1 --port 8000
+```
+
+In a second terminal:
+
+```powershell
+Set-Location mobile
+flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5173 `
+  --dart-define=FLEETLUMA_API_BASE_URL=http://127.0.0.1:8000
+```
+
+Local mode is unauthenticated and intended only for loopback development.
+Keep the API bound to `127.0.0.1`; do not expose it to a network.
+
+## Run the local frontend against hosted services
+
+The hosted API must be deployed, healthy, and reachable without Vercel SSO
+deployment protection; agents cannot complete a browser SSO redirect. Keep
+operator JWT and agent-token checks enabled at the API. Add the exact local
+origin `http://127.0.0.1:5173` to its `FLEETLUMA_WEB_ORIGINS` setting; cloud
+mode accepts this HTTP origin only for loopback development.
+
+From the repository root, use only the public Flutter configuration committed
+for the cloud demo:
+
+```powershell
+$config = Get-Content .github\ci\fleetluma_cloud_demo.public.json -Raw | ConvertFrom-Json
+$apiOrigin = 'https://your-public-api.vercel.app'
+Set-Location mobile
+flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5173 `
+  --dart-define=FLEETLUMA_CLOUD_MODE=true `
+  --dart-define=FLEETLUMA_API_BASE_URL=$apiOrigin `
+  --dart-define=FLEETLUMA_SUPABASE_URL=$($config.FLEETLUMA_SUPABASE_URL) `
+  --dart-define=FLEETLUMA_SUPABASE_PUBLISHABLE_KEY=$($config.FLEETLUMA_SUPABASE_PUBLISHABLE_KEY)
+```
+
+This embeds only the Supabase publishable key in the browser app. Never put
+database URLs, Supabase secret keys, or agent tokens in Flutter defines.
+
 A public or untrusted Wi-Fi is unsafe for the demo HTTP bearer-token transport.
 Production requires HTTPS, private agent credentials and authenticated viewer routes.
 The app never sends agent tokens.

@@ -15,8 +15,10 @@ class MonitoredProcess {
   final int memoryBytes;
 
   const MonitoredProcess({
-    required this.pid, required this.name,
-    required this.cpuPct, required this.memoryBytes,
+    required this.pid,
+    required this.name,
+    required this.cpuPct,
+    required this.memoryBytes,
   });
 
   factory MonitoredProcess.fromJson(Map<String, dynamic> value) {
@@ -24,14 +26,21 @@ class MonitoredProcess {
     final cpu = value['cpu_pct'];
     final memory = value['memory_bytes'];
     final name = value['name'];
-    if (pid is! int || pid < 0 || cpu is! num ||
-        !cpu.toDouble().isFinite || cpu < 0 ||
-        memory is! int || memory < 0 ||
-        name is! String || name.isEmpty) {
+    if (pid is! int ||
+        pid < 0 ||
+        cpu is! num ||
+        !cpu.toDouble().isFinite ||
+        cpu < 0 ||
+        memory is! int ||
+        memory < 0 ||
+        name is! String ||
+        name.isEmpty) {
       throw const FormatException('Invalid process snapshot');
     }
     return MonitoredProcess(
-      pid: pid, name: name, cpuPct: cpu.toDouble(),
+      pid: pid,
+      name: name,
+      cpuPct: cpu.toDouble(),
       memoryBytes: memory,
     );
   }
@@ -53,22 +62,36 @@ class ProcessSnapshot {
     }
     return ProcessSnapshot(
       timestamp == null ? null : DateTime.parse(timestamp).toUtc(),
-      rows.map((item) => MonitoredProcess.fromJson(
-        Map<String, dynamic>.from(item as Map))).toList(growable: false),
+      rows
+          .map((item) =>
+              MonitoredProcess.fromJson(Map<String, dynamic>.from(item as Map)))
+          .toList(growable: false),
     );
   }
 }
 
-Future<ProcessSnapshot> fetchWebProcesses(
-  HttpFleetApi api, String hostId, {http.Client? client}
-) async {
+const highProcessCpuThresholdPct = 50.0;
+const highProcessMemoryThresholdBytes = 1024 * 1024 * 1024;
+
+bool isHighCpuProcess(MonitoredProcess process) =>
+    process.cpuPct >= highProcessCpuThresholdPct;
+
+bool isHighMemoryProcess(MonitoredProcess process) =>
+    process.memoryBytes >= highProcessMemoryThresholdBytes;
+
+Future<ProcessSnapshot> fetchWebProcesses(HttpFleetApi api, String hostId,
+    {http.Client? client}) async {
   final token = await api.tokenProvider?.call();
   if (api.tokenProvider != null && (token == null || token.isEmpty)) {
     throw const FleetSessionExpiredException();
   }
   final uri = api.baseUri.replace(pathSegments: [
     ...api.baseUri.pathSegments.where((s) => s.isNotEmpty),
-    'api', 'v1', 'hosts', hostId, 'processes',
+    'api',
+    'v1',
+    'hosts',
+    hostId,
+    'processes',
   ]);
   final owned = client == null;
   final transport = client ?? http.Client();
@@ -172,13 +195,17 @@ class _WebHostProcessesState extends State<WebHostProcesses> {
     final snapshot = _snapshot;
     final now = DateTime.now().toUtc();
     final age = snapshot?.capturedAt == null
-      ? null : now.difference(snapshot!.capturedAt!);
-    final isStale = age == null || age.isNegative ||
-        age > const Duration(seconds: 90);
-    final entries = [...?snapshot?.processes]
-      ..sort((a, b) => _memorySort
+        ? null
+        : now.difference(snapshot!.capturedAt!);
+    final isStale =
+        age == null || age.isNegative || age > const Duration(seconds: 90);
+    final entries = [...?snapshot?.processes]..sort((a, b) => _memorySort
         ? b.memoryBytes.compareTo(a.memoryBytes)
         : b.cpuPct.compareTo(a.cpuPct));
+    final highUsageCount = entries
+        .where((process) =>
+            isHighCpuProcess(process) || isHighMemoryProcess(process))
+        .length;
 
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       const SizedBox(height: 16),
@@ -188,29 +215,41 @@ class _WebHostProcessesState extends State<WebHostProcesses> {
         key: ValueKey('processes-' + widget.hostId),
         tilePadding: EdgeInsets.zero,
         childrenPadding: EdgeInsets.zero,
-        title: const Text('TOP 10 PROCESSES', style: TextStyle(
-          fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.0)),
+        title: const Text('TOP 10 PROCESSES',
+            style: TextStyle(
+                fontSize: 11, fontWeight: FontWeight.w800, letterSpacing: 1.0)),
         subtitle: Text(
-          snapshot?.capturedAt == null ? 'No snapshot received'
-            : 'Captured ' + elapsedLabel(snapshot!.capturedAt, now) +
-                (isStale ? ' · STALE SNAPSHOT' : ' · recent snapshot'),
-          style: TextStyle(fontSize: 10,
-            color: isStale ? const Color(0xFFF6BE69) :
-                const Color(0xFFA1AFCA)),
+          snapshot?.capturedAt == null
+              ? 'No snapshot received'
+              : 'Captured ' +
+                  elapsedLabel(snapshot!.capturedAt, now) +
+                  (isStale ? ' · STALE SNAPSHOT' : ' · recent snapshot') +
+                  (highUsageCount == 0
+                      ? ''
+                      : ' · ' + highUsageCount.toString() + ' high usage'),
+          style: TextStyle(
+              fontSize: 10,
+              color: isStale || highUsageCount > 0
+                  ? const Color(0xFFF6BE69)
+                  : const Color(0xFFA1AFCA)),
         ),
         children: [
           Row(children: [
             TextButton(
               onPressed: () => setState(() => _memorySort = false),
-              child: Text('CPU', style: TextStyle(
-                color: !_memorySort ? const Color(0xFF55E5D3) :
-                    const Color(0xFFA1AFCA))),
+              child: Text('CPU',
+                  style: TextStyle(
+                      color: !_memorySort
+                          ? const Color(0xFF55E5D3)
+                          : const Color(0xFFA1AFCA))),
             ),
             TextButton(
               onPressed: () => setState(() => _memorySort = true),
-              child: Text('Memory', style: TextStyle(
-                color: _memorySort ? const Color(0xFF55E5D3) :
-                    const Color(0xFFA1AFCA))),
+              child: Text('Memory',
+                  style: TextStyle(
+                      color: _memorySort
+                          ? const Color(0xFF55E5D3)
+                          : const Color(0xFFA1AFCA))),
             ),
             const Spacer(),
             IconButton(
@@ -227,45 +266,79 @@ class _WebHostProcessesState extends State<WebHostProcesses> {
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: Text(_error!, style: const TextStyle(
-                  color: Color(0xFFF6BE69), fontSize: 11)),
+              child: Text(_error!,
+                  style:
+                      const TextStyle(color: Color(0xFFF6BE69), fontSize: 11)),
             ),
           if (!_loading && entries.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 12),
               child: Text('No process samples recorded yet',
-                style: TextStyle(color: Color(0xFFA1AFCA), fontSize: 11)),
+                  style: TextStyle(color: Color(0xFFA1AFCA), fontSize: 11)),
             ),
           for (final process in entries)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 5),
-              child: Row(children: [
-                Expanded(child: Tooltip(
-                  message: process.name,
-                  child: Text(process.name, maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 11)))),
-                const SizedBox(width: 8),
-                SizedBox(width: 58, child: Text('PID ' +
-                  process.pid.toString(), textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    color: Color(0xFFA1AFCA), fontSize: 10))),
-                const SizedBox(width: 8),
-                SizedBox(width: 65, child: Text(
-                  process.cpuPct.toStringAsFixed(1) + '% CPU',
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(fontSize: 10))),
-                const SizedBox(width: 9),
-                SizedBox(width: 78, child: Text(
-                  humanBytes(process.memoryBytes),
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(
-                    color: Color(0xFF86A7FF), fontSize: 10))),
+              child: Column(children: [
+                Row(children: [
+                  Expanded(
+                      child: Tooltip(
+                          message: process.name,
+                          child: Text(process.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 11)))),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                      width: 58,
+                      child: Text('PID ' + process.pid.toString(),
+                          textAlign: TextAlign.right,
+                          style: const TextStyle(
+                              color: Color(0xFFA1AFCA), fontSize: 10))),
+                  const SizedBox(width: 8),
+                  SizedBox(
+                      width: 65,
+                      child: Text(process.cpuPct.toStringAsFixed(1) + '% CPU',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                              fontSize: 10,
+                              color: isHighCpuProcess(process)
+                                  ? const Color(0xFFF6BE69)
+                                  : null,
+                              fontWeight: isHighCpuProcess(process)
+                                  ? FontWeight.w800
+                                  : FontWeight.normal))),
+                  const SizedBox(width: 9),
+                  SizedBox(
+                      width: 78,
+                      child: Text(humanBytes(process.memoryBytes),
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                              color: isHighMemoryProcess(process)
+                                  ? const Color(0xFFF6BE69)
+                                  : const Color(0xFF86A7FF),
+                              fontSize: 10,
+                              fontWeight: isHighMemoryProcess(process)
+                                  ? FontWeight.w800
+                                  : FontWeight.normal))),
+                ]),
+                if (isHighCpuProcess(process) || isHighMemoryProcess(process))
+                  Align(
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                          [
+                            if (isHighCpuProcess(process)) 'HIGH CPU',
+                            if (isHighMemoryProcess(process)) 'HIGH RAM',
+                          ].join(' · '),
+                          style: const TextStyle(
+                              color: Color(0xFFF6BE69),
+                              fontSize: 9,
+                              fontWeight: FontWeight.w800))),
               ]),
             ),
           const SizedBox(height: 6),
           const Text('Read-only snapshot; process usage is not continuous.',
-            style: TextStyle(color: Color(0xFFA1AFCA), fontSize: 10)),
+              style: TextStyle(color: Color(0xFFA1AFCA), fontSize: 10)),
         ],
       ),
     ]);

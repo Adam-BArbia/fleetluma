@@ -63,19 +63,51 @@ def require_operator(authorization: str | None = Header(default=None)):
 
 
 def configure_cors(app):
-    if cloud_mode():
-        origins = [x.strip() for x in os.environ.get("FLEETLUMA_WEB_ORIGINS", "").split(",") if x.strip()]
-        # The API preview can precede Flutter Web. With no origins configured,
-        # browser cross-origin access is disabled until an exact Web URL exists.
-        if not origins:
-            return
-        for origin in origins:
-            parsed = urlparse(origin)
-            if (parsed.scheme != "https" or not parsed.hostname or
-                    parsed.username is not None or parsed.password is not None or
-                    parsed.port is not None or parsed.path or parsed.query or parsed.fragment or
-                    "*" in origin or origin != parsed.geturl()):
-                raise RuntimeError("Cloud CORS only accepts explicit HTTPS origins")
-        app.add_middleware(CORSMiddleware, allow_origins=origins,
-                           allow_credentials=False, allow_methods=["GET","POST","PATCH","DELETE","OPTIONS"],
-                           allow_headers=["Authorization","Content-Type"])
+    origins = [x.strip() for x in os.environ.get("FLEETLUMA_WEB_ORIGINS", "").split(",") if x.strip()]
+    # The API preview can precede Flutter Web. With no origins configured,
+    # browser cross-origin access is disabled until an exact Web URL exists.
+    if not origins:
+        return
+    is_cloud = cloud_mode()
+    for origin in origins:
+        parsed = urlparse(origin)
+        if is_cloud:
+            exact_origin = (
+                parsed.username is None
+                and parsed.password is None
+                and not parsed.path
+                and not parsed.query
+                and not parsed.fragment
+                and "*" not in origin
+                and origin == parsed.geturl()
+            )
+            https_origin = (
+                parsed.scheme == "https"
+                and parsed.hostname
+                and parsed.port is None
+            )
+            local_web_origin = (
+                parsed.scheme == "http"
+                and parsed.hostname in {"localhost", "127.0.0.1"}
+                and parsed.port is not None
+            )
+            valid = exact_origin and (https_origin or local_web_origin)
+            error = "Cloud CORS only accepts explicit HTTPS or loopback origins"
+        else:
+            valid = (
+                parsed.scheme == "http"
+                and parsed.hostname in {"localhost", "127.0.0.1"}
+                and parsed.username is None
+                and parsed.password is None
+                and not parsed.path
+                and not parsed.query
+                and not parsed.fragment
+                and "*" not in origin
+                and origin == parsed.geturl()
+            )
+            error = "Local CORS only accepts explicit loopback HTTP origins"
+        if not valid:
+            raise RuntimeError(error)
+    app.add_middleware(CORSMiddleware, allow_origins=origins,
+                       allow_credentials=False, allow_methods=["GET","POST","PATCH","DELETE","OPTIONS"],
+                       allow_headers=["Authorization","Content-Type"])

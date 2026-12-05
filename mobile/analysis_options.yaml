@@ -6,3 +6,7 @@ analyzer:
     # uses stable Material components. Follow up when the new material_ui
     # dependency becomes standard and migration is supported.
     deprecated_member_use: ignore
+  exclude:
+    - build/**
+    - android/**
+    - web/**
